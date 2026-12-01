@@ -428,11 +428,20 @@ def extraer_csv_cuentas(texto: str) -> str | None:
     return ENCABEZADO_CSV_CUENTAS + "\n" + "\n".join(filas) + "\n"
 
 
+def _numero_asiento(fila: str) -> str:
+    """Primera columna de una fila del CSV de asientos (el número de asiento)."""
+    return fila.split(";", 1)[0].strip().strip('"')
+
+
 def extraer_csv_asientos(texto: str) -> str | None:
     """
     Devuelve el CSV de asientos que el modelo escribió en la respuesta, o
     ``None`` si no hay ninguno. Si hay varios bloques, se unen (sin repetir
     el encabezado) para importarlos juntos.
+
+    Cuando un bloque posterior vuelve a traer números de asiento que ya
+    aparecieron (el modelo escribió una versión y después la corrigió), esos
+    asientos se reemplazan por la versión nueva en lugar de duplicarse.
     """
     filas: list[str] = []
     for coincidencia in _PATRON_BLOQUE_CSV.finditer(texto or ""):
@@ -445,7 +454,15 @@ def extraer_csv_asientos(texto: str) -> str | None:
             continue
         # Si la respuesta se cortó, la última fila puede quedar a medias: se
         # descartan las filas sin todas las columnas.
-        filas.extend(l for l in contenido[1:] if l.count(";") >= 6)
+        nuevas = [l for l in contenido[1:] if l.count(";") >= 6]
+        repetidos = {_numero_asiento(l) for l in nuevas} & {_numero_asiento(l) for l in filas}
+        if repetidos:
+            filas = [l for l in filas if _numero_asiento(l) not in repetidos]
+            filas.extend(nuevas)
+            # El reemplazo puede quedar al final: se reordena por número.
+            filas.sort(key=lambda l: (0, int(n)) if (n := _numero_asiento(l)).isdigit() else (1, 0))
+        else:
+            filas.extend(nuevas)
     if not filas:
         return None
     return ENCABEZADO_CSV_ASIENTOS + "\n" + "\n".join(filas) + "\n"
